@@ -94,14 +94,24 @@ func TestPostgres(t *testing.T) {
 		t.Errorf("old token: %v", err)
 	}
 
-	list, err := p.List(ctx, ListFilter{Limit: 10})
-	if err != nil || len(list) != 2 || list[0].ID != "b" || list[1].ID != "a" {
-		t.Fatalf("list: %+v %v", list, err)
+	pg, err := p.List(ctx, ListFilter{Limit: 10})
+	list := pg.Items
+	if err != nil || len(list) != 2 || pg.Total != 2 || list[0].ID != "b" || list[1].ID != "a" {
+		t.Fatalf("list: %+v %v", pg, err)
+	}
+	if pg, _ := p.List(ctx, ListFilter{Limit: 1}); len(pg.Items) != 1 || pg.Total != 2 {
+		t.Errorf("limit keeps total: %+v", pg)
+	}
+	if pg, _ := p.List(ctx, ListFilter{Nodes: 2, Limit: 10}); pg.Total != 0 {
+		t.Errorf("nodes filter: %+v", pg)
+	}
+	if pg, _ := p.List(ctx, ListFilter{MinMemoryBytes: 1, Limit: 10}); pg.Total != 0 {
+		t.Errorf("memory filter must exclude hidden memory: %+v", pg)
 	}
 	if list[0].AllReducePeakBusBW != 470 || list[0].CPUModel != "" || list[0].FabricDigest != "" {
 		t.Errorf("summary: %+v", list[0])
 	}
-	if l, _ := p.List(ctx, ListFilter{SKU: "B200-SXM", Limit: 10}); len(l) != 0 {
+	if l, _ := p.List(ctx, ListFilter{SKU: "B200-SXM", Limit: 10}); len(l.Items) != 0 {
 		t.Errorf("sku filter: %+v", l)
 	}
 	skus, err := p.SKUs(ctx)

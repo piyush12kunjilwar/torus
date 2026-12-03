@@ -1,0 +1,81 @@
+{{define "title"}}Results · torus{{end}}
+
+{{define "main"}}
+<section class="results-page" aria-labelledby="results-h">
+  <h1 id="results-h">Public results</h1>
+  <p class="sub">Every listed NCCL result, with the hardware each submitter chose to share.</p>
+
+  <form class="filters" method="get" action="/results" role="search" aria-label="Filter results">
+    <label>GPU
+      <select name="sku">
+        <option value="">Any</option>
+        {{- range .SKUs}}<option value="{{.SKU}}"{{if eq .SKU $.Filter.SKU}} selected{{end}}>{{.SKU}} ({{.Count}})</option>{{end}}
+      </select>
+    </label>
+    <label>Nodes
+      <select name="nodes">
+        <option value="">Any</option>
+        {{- range .Nodes}}<option value="{{.}}"{{if eq . $.Filter.Nodes}} selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </label>
+    <label>CPU
+      <select name="cpu">
+        <option value="">Any</option>
+        {{- range .CPUs}}<option value="{{.}}"{{if eq . $.Filter.CPU}} selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </label>
+    <label>Memory per node
+      <select name="mem">
+        <option value="">Any</option>
+        {{- range .Mem}}<option value="{{.GiB}}"{{if eq .GiB $.MemGiB}} selected{{end}}>≥ {{.Label}}</option>{{end}}
+      </select>
+    </label>
+    <label>Sort
+      <select name="sort">
+        <option value="newest">Newest</option>
+        <option value="busbw"{{if eq .Filter.Sort "busbw"}} selected{{end}}>Highest all_reduce busbw</option>
+      </select>
+    </label>
+    <button type="submit" class="button">Apply</button>
+    <a class="reset" href="/results">Reset</a>
+  </form>
+
+  <p class="count" role="status">{{.Total}} result{{if ne .Total 1}}s{{end}}</p>
+
+  {{if .Results}}
+  <div class="table-wrap">
+  <table class="full">
+    <thead><tr>
+      <th scope="col">GPU</th><th scope="col" class="num">GPUs × nodes</th>
+      <th scope="col" class="num">all_reduce peak <span class="unit">GB/s</span></th>
+      <th scope="col">CPU</th><th scope="col" class="num">Memory</th>
+      <th scope="col">NCCL</th><th scope="col">Driver</th><th scope="col">Date</th>
+    </tr></thead>
+    <tbody>
+    {{range .Results}}
+    <tr>
+      <td><a href="/r/{{.ID}}">{{.SKU}}<span class="sr"> result from {{date .ReceivedAt}}</span></a></td>
+      <td class="num mono">{{.GPUsPerNode}} × {{.Nodes}}</td>
+      <td class="num mono">{{gbps .AllReducePeakBusBW}}</td>
+      <td>{{if .CPUModel}}{{.CPUModel}}{{if .CPUCores}}<span class="meta">{{.CPUCores}} cores{{if gt .CPUSockets 1}} · {{.CPUSockets}} sockets{{end}}</span>{{end}}{{else}}<span class="withheld">hidden</span>{{end}}</td>
+      <td class="num mono">{{with mem .MemoryBytes}}{{.}}{{else}}<span class="withheld">hidden</span>{{end}}</td>
+      <td class="mono">{{.NCCLVersion}}</td>
+      <td class="mono">{{.Driver}}</td>
+      <td class="mono"><time datetime="{{.ReceivedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{date .ReceivedAt}}</time></td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  </div>
+  {{if gt .Hidden 0}}
+  <div class="more">
+    <p>Showing {{len .Results}} of {{.Total}} matching results. Narrow the filters, or use a free account to see every result.</p>
+    {{if .SignupURL}}<a class="button" href="{{.SignupURL}}">Sign up to see all {{.Total}}</a>{{else}}<span class="button disabled" aria-disabled="true">Accounts coming soon</span>{{end}}
+  </div>
+  {{end}}
+  {{else}}
+  <p class="empty">No public results match these filters. <a href="/results">Clear filters</a></p>
+  {{end}}
+  <p class="api">JSON for this view: <a href="{{.JSONPath}}">{{.JSONPath}}</a></p>
+</section>
+{{end}}

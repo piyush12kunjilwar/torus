@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/HyperbolicLabs/torus/internal/cpuid"
 	"github.com/HyperbolicLabs/torus/internal/identity"
 	"github.com/HyperbolicLabs/torus/pkg/schema/v1alpha1"
 )
@@ -142,9 +143,43 @@ func cpuInfo(ctx context.Context) *v1alpha1.CPU {
 		}
 	}
 	c.Cores *= max(c.Sockets, 1)
-	// Hypervisors often mask the brand string (e.g. "06/8f" under KVM).
-	// Keep the masked value: it is still a stable family/model signature.
+	c.Vendor, c.Family, c.ModelID = cpuIdentity(readTrim("/proc/cpuinfo"))
+	c.NUMANodes = numaNodes("/sys/devices/system/node")
 	return c
+}
+
+// cpuIdentity reads the vendor and numeric family/model from /proc/cpuinfo.
+// Unlike the brand string, hypervisors pass these through.
+func cpuIdentity(cpuinfo string) (vendor string, family, model int) {
+	for _, line := range strings.Split(cpuinfo, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		n, err := strconv.ParseInt(v, 0, 32) // Arm reports hex ("0x41")
+		switch {
+		case k == "vendor_id" && vendor == "":
+			vendor = v
+		case k == "cpu family" && family == 0 && err == nil:
+			family = int(n)
+		case k == "model" && model == 0 && err == nil:
+			model = int(n)
+		case k == "CPU implementer" && vendor == "" && err == nil:
+			vendor, family = cpuid.ArmVendor(int(n)), int(n)
+		case k == "CPU part" && model == 0 && err == nil:
+			model = int(n)
+		}
+		if line == "" && vendor != "" {
+			break // the first processor block is enough
+		}
+	}
+	return vendor, family, model
+}
+
+func numaNodes(dir string) int {
+	m, _ := filepath.Glob(filepath.Join(dir, "node[0-9]*"))
+	return len(m)
 }
 
 func memInfo() *v1alpha1.Memory {

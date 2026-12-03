@@ -44,8 +44,10 @@ type Summary struct {
 	FabricDigest       string // server re-keyed
 	NCCLVersion        string
 	Driver             string
-	CPUModel           string
-	MemoryBytes        int64
+	CPUModel           string // display name; empty when the submitter hid it
+	CPUSockets         int
+	CPUCores           int     // physical cores across all sockets
+	MemoryBytes        int64   // 0 when the submitter hid it
 	AllReducePeakBusBW float64 // GB/s, recomputed by the server from rows
 }
 
@@ -81,8 +83,28 @@ type AdminRecord struct {
 
 // ListFilter selects listed submissions, newest first.
 type ListFilter struct {
-	SKU   string // optional
-	Limit int
+	// Every filter is optional; the zero value matches everything.
+	SKU            string
+	Nodes          int
+	CPU            string // exact Summary.CPUModel
+	MinMemoryBytes int64
+	Sort           Sort
+	Limit          int
+}
+
+// Sort orders a list.
+type Sort string
+
+// List orders. The zero value is SortNewest.
+const (
+	SortNewest Sort = ""
+	SortBusBW  Sort = "busbw" // all_reduce peak, highest first
+)
+
+// Page is one page of a list and the number of results matching its filter.
+type Page struct {
+	Items []Summary
+	Total int
 }
 
 // SKUCount is the number of listed submissions for one SKU.
@@ -100,7 +122,10 @@ type Public interface {
 	// Get returns a listed or quarantined submission; ErrGone if deleted.
 	Get(ctx context.Context, id string) (*Result, error)
 	// List returns listed submissions only.
-	List(ctx context.Context, f ListFilter) ([]Summary, error)
+	List(ctx context.Context, f ListFilter) (Page, error)
+	// CPUs returns the CPU names of listed submissions that share one,
+	// most common first.
+	CPUs(ctx context.Context) ([]string, error)
 	// SKUs counts listed submissions per SKU.
 	SKUs(ctx context.Context) ([]SKUCount, error)
 	// Rank compares busbw against the all_reduce peaks of listed results

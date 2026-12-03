@@ -87,10 +87,19 @@ type GPU struct {
 
 // CPU is optional host CPU information.
 type CPU struct {
-	Model   string `json:"model"`
-	Sockets int    `json:"sockets"`
-	Cores   int    `json:"cores"`
-	Threads int    `json:"threads"`
+	// Model is the brand string. Hypervisors may mask it (e.g. "06/8f"), so
+	// the numeric identity below is what names the microarchitecture.
+	Model string `json:"model"`
+	// Vendor is "GenuineIntel", "AuthenticAMD", "ARM" or "NVIDIA".
+	Vendor string `json:"vendor,omitempty"`
+	// Family and ModelID are the CPUID family and model on x86, or the
+	// implementer and part number on Arm.
+	Family    int `json:"family,omitempty"`
+	ModelID   int `json:"modelId,omitempty"`
+	Sockets   int `json:"sockets"`
+	Cores     int `json:"cores"` // physical cores across all sockets
+	Threads   int `json:"threads"`
+	NUMANodes int `json:"numaNodes,omitempty"`
 }
 
 // Memory is optional host memory information.

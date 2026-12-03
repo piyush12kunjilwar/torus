@@ -49,3 +49,19 @@ func TestStripANSI(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestCPUIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, cpuinfo string
+		vendor        string
+		family, model int
+	}{
+		{"kvm masked brand", "processor\t: 0\nvendor_id\t: GenuineIntel\ncpu family\t: 6\nmodel\t\t: 143\nmodel name\t: 06/8f\n\nprocessor\t: 1\nmodel\t\t: 1\n", "GenuineIntel", 6, 0x8f},
+		{"grace", "processor\t: 0\nBogoMIPS\t: 2000.00\nCPU implementer\t: 0x41\nCPU architecture: 8\nCPU variant\t: 0x0\nCPU part\t: 0xd4f\n", "ARM", 0x41, 0xd4f},
+	} {
+		v, f, m := cpuIdentity(tc.cpuinfo)
+		if v != tc.vendor || f != tc.family || m != tc.model {
+			t.Errorf("%s: got %s %#x %#x, want %s %#x %#x", tc.name, v, f, m, tc.vendor, tc.family, tc.model)
+		}
+	}
+}

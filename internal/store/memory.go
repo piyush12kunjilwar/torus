@@ -95,19 +95,49 @@ func (m *Memory) newestFirst(status string) []NewSubmission {
 	return out
 }
 
-func (m *Memory) List(_ context.Context, f ListFilter) ([]Summary, error) {
+func (m *Memory) List(_ context.Context, f ListFilter) (Page, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []Summary
+	var all []Summary
 	for _, s := range m.newestFirst(StatusListed) {
-		if f.SKU != "" && s.SKU != f.SKU {
+		switch {
+		case f.SKU != "" && s.SKU != f.SKU,
+			f.Nodes != 0 && s.Nodes != f.Nodes,
+			f.CPU != "" && s.CPUModel != f.CPU,
+			f.MinMemoryBytes != 0 && s.MemoryBytes < f.MinMemoryBytes:
 			continue
 		}
-		if f.Limit > 0 && len(out) >= f.Limit {
-			break
-		}
-		out = append(out, s.Summary)
+		all = append(all, s.Summary)
 	}
+	if f.Sort == SortBusBW {
+		sort.SliceStable(all, func(i, j int) bool { return all[i].AllReducePeakBusBW > all[j].AllReducePeakBusBW })
+	}
+	pg := Page{Items: all, Total: len(all)}
+	if f.Limit > 0 && len(all) > f.Limit {
+		pg.Items = all[:f.Limit]
+	}
+	return pg, nil
+}
+
+func (m *Memory) CPUs(_ context.Context) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	counts := map[string]int{}
+	for _, s := range m.newestFirst(StatusListed) {
+		if s.CPUModel != "" {
+			counts[s.CPUModel]++
+		}
+	}
+	out := make([]string, 0, len(counts))
+	for k := range counts {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if counts[out[i]] != counts[out[j]] {
+			return counts[out[i]] > counts[out[j]]
+		}
+		return out[i] < out[j]
+	})
 	return out, nil
 }
 

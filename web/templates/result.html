@@ -12,6 +12,11 @@
     </a>
   </div>
   <h1>{{.SKU}} <span class="dim">{{.GPUsPerNode}} GPU{{if ne .GPUsPerNode 1}}s{{end}} × {{.Nodes}} node{{if ne .Nodes 1}}s{{end}}</span></h1>
+  <dl class="facts">
+    <div><dt>GPU</dt><dd>{{or .Product .SKU}}<span class="meta">{{.GPUsPerNode}} per node × {{.Nodes}} node{{if ne .Nodes 1}}s{{end}}</span></dd></div>
+    <div><dt>CPU</dt><dd>{{with .CPU}}{{or $.CPUModel "Unidentified CPU"}}<span class="meta">{{if .Sockets}}{{.Sockets}} socket{{if ne .Sockets 1}}s{{end}} · {{end}}{{if .Cores}}{{.Cores}} cores · {{end}}{{.Threads}} threads{{with .NUMANodes}} · {{.}} NUMA node{{if ne . 1}}s{{end}}{{end}}</span>{{else}}<span class="withheld">Hidden by submitter</span>{{end}}</dd></div>
+    <div><dt>Memory</dt><dd>{{with mem .MemoryBytes}}{{.}}<span class="meta">usable, per node</span>{{else}}<span class="withheld">Hidden by submitter</span>{{end}}</dd></div>
+  </dl>
   {{if not .Listed}}
   <p class="notice" role="status">Unlisted: this result did not pass the automatic checks, so it isn't on the public list. Anyone with this link can see it.</p>
   {{end}}
@@ -40,6 +45,51 @@
   </div>
   {{if .Bound}}<p class="caption">Intra-node bound for {{.SKU}}: {{printf "%.0f" .Bound}} GB/s. Peaks are recomputed by the server from every row.</p>{{end}}
 
+  {{range .Charts}}
+  <figure class="chart" data-chart>
+    <figcaption class="label" id="{{.ID}}-t">{{.Title}}</figcaption>
+    <div class="chart-wrap">
+      <svg viewBox="0 0 {{.W}} {{.H}}" role="img" aria-labelledby="{{.ID}}-t {{.ID}}-d">
+        <desc id="{{.ID}}-d">{{.Desc}} The data is in the table below.</desc>
+        {{- $c := .}}
+        {{- range .YTicks}}
+        <line class="grid" x1="{{$c.PlotX}}" x2="{{$c.PlotR}}" y1="{{.Pos}}" y2="{{.Pos}}"/>
+        <text class="tick" x="{{$c.TickX}}" y="{{.Pos}}" dy=".32em" text-anchor="end">{{.Label}}</text>
+        {{- end}}
+        <line class="axis" x1="{{.PlotX}}" x2="{{.PlotR}}" y1="{{.PlotB}}" y2="{{.PlotB}}"/>
+        {{- range .XTicks}}
+        <text class="tick" x="{{.Pos}}" y="{{$c.TickY}}" text-anchor="middle">{{.Label}}</text>
+        {{- end}}
+        {{- range .Series}}
+        <path class="line s{{.Slot}}" d="{{.Path}}"/>
+        <circle class="dot s{{.Slot}}" cx="{{.EndX}}" cy="{{.EndY}}" r="3.5"/>
+        <text class="end-label" x="{{.LabelX}}" y="{{.LabelY}}" dy=".32em">{{.Op}}</text>
+        {{- end}}
+        <line class="cross" x1="0" x2="0" y1="{{.PlotY}}" y2="{{.PlotB}}" visibility="hidden"/>
+        {{- range .Hits}}
+        <rect class="hit" x="{{.X}}" y="{{$c.PlotY}}" width="{{.W}}" height="{{$c.PlotH}}" data-mid="{{.Mid}}" data-tip="{{.Tip}}"/>
+        {{- end}}
+      </svg>
+      <div class="tip" hidden></div>
+    </div>
+    {{if gt (len .Series) 1}}<ul class="legend">{{range .Series}}<li><span class="sw s{{.Slot}}"></span>{{.Op}}</li>{{end}}</ul>{{end}}
+  </figure>
+  {{end}}
+  {{with .Tables}}
+  <details class="data">
+    <summary>Data by message size</summary>
+    {{range .}}
+    <div class="table-wrap">
+    <table>
+      <caption>{{.Caption}}</caption>
+      <thead><tr><th scope="col">Size</th>{{range .Ops}}<th scope="col" class="num mono">{{.}}</th>{{end}}</tr></thead>
+      <tbody>{{range .Rows}}<tr><th scope="row" class="mono">{{.Size}}</th>{{range .Vals}}<td class="num mono">{{.}}</td>{{end}}</tr>{{end}}</tbody>
+    </table>
+    </div>
+    {{end}}
+  </details>
+  {{end}}
+
   <h2 class="label">Environment</h2>
   <dl class="env">
     {{with .Product}}<dt>GPU</dt><dd>{{.}}</dd>{{end}}
@@ -50,8 +100,6 @@
     <dt>OS</dt><dd>{{.Env.OS}}</dd>
     <dt>Kernel</dt><dd class="mono">{{.Env.Kernel}}</dd>
     {{with .Env.Virtualized}}<dt>Virtualization</dt><dd>{{.}}</dd>{{end}}
-    {{with .CPUModel}}<dt>CPU</dt><dd>{{.}}</dd>{{end}}
-    {{with .MemoryBytes}}<dt>Memory</dt><dd class="mono">{{bytes .}}</dd>{{end}}
     <dt>Host</dt><dd class="mono">{{.HostDigest}}</dd>
     {{with .FabricDigest}}<dt>Fabric</dt><dd class="mono">{{.}}</dd>{{end}}
     <dt>Submitted</dt><dd class="mono"><time datetime="{{.ReceivedAt.UTC.Format "2006-01-02T15:04:05Z"}}">{{time .ReceivedAt}}</time></dd>
@@ -62,6 +110,7 @@
   <dl class="env">{{range $k, $v := .}}<dt class="mono">{{$k}}</dt><dd class="mono">{{$v}}</dd>{{end}}</dl>
   {{end}}
 
+  <script src="/static/charts.js" defer></script>
   <p class="api">JSON: <a href="{{.JSONPath}}">{{.JSONPath}}</a> · <a href="{{.JSONPath}}/raw">raw document</a></p>
 </article>
 {{end}}

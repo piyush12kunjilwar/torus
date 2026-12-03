@@ -27,14 +27,16 @@ var funcs = template.FuncMap{
 		return fmt.Sprintf("%.1f", v)
 	},
 	"bytes": humanBytes,
+	"mem":   memSize,
 	"date":  func(t time.Time) string { return t.UTC().Format("2006-01-02") },
 	"time":  func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 }
 
 var (
-	indexTmpl  = parsePage("index.html")
-	resultTmpl = parsePage("result.html")
-	errorTmpl  = parsePage("error.html")
+	indexTmpl   = parsePage("index.html")
+	resultTmpl  = parsePage("result.html")
+	resultsTmpl = parsePage("results.html")
+	errorTmpl   = parsePage("error.html")
 )
 
 func parsePage(name string) *template.Template {
@@ -60,15 +62,80 @@ func (h *handler) indexPage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
-	list, err := h.st.List(r.Context(), store.ListFilter{SKU: sku, Limit: publicListLimit})
+	pg, err := h.st.List(r.Context(), store.ListFilter{SKU: sku, Limit: publicListLimit})
 	if err != nil {
 		h.pageError(w, r, err)
 		return
 	}
 	setPublicCaching(w)
 	h.render(w, r, indexTmpl, http.StatusOK, indexView{
-		Command: installCommand, SKUs: skus, Selected: sku, Results: list,
-		Total: countListed(skus, sku), SignupURL: h.cfg.SignupURL,
+		Command: installCommand, SKUs: skus, Selected: sku, Results: pg.Items,
+		Total: pg.Total, SignupURL: h.cfg.SignupURL,
+	})
+}
+
+// Choices offered by the /results filters. Any other value still works in
+// the query string.
+var (
+	nodeChoices = []int{1, 2, 4, 8, 16, 32}
+	memChoices  = []struct {
+		GiB   int
+		Label string
+	}{{256, "256 GiB"}, {512, "512 GiB"}, {1024, "1 TiB"}, {1536, "1.5 TiB"}, {2048, "2 TiB"}}
+)
+
+type resultsView struct {
+	Filter store.ListFilter
+	MemGiB int
+	SKUs   []store.SKUCount
+	CPUs   []string
+	Nodes  []int
+	Mem    []struct {
+		GiB   int
+		Label string
+	}
+	Results   []store.Summary
+	Total     int
+	SignupURL string
+	JSONPath  string
+}
+
+// Hidden is how many matching results the anonymous page leaves out.
+func (v resultsView) Hidden() int { return v.Total - len(v.Results) }
+
+// resultsPage is the full results table with filters.
+func (h *handler) resultsPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	q.Del("limit")
+	f, err := parseFilter(q)
+	if err != nil {
+		h.render(w, r, errorTmpl, http.StatusBadRequest, err.Error())
+		return
+	}
+	skus, err := h.st.SKUs(r.Context())
+	if err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	cpus, err := h.st.CPUs(r.Context())
+	if err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	pg, err := h.st.List(r.Context(), f)
+	if err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	json := "/v1/results"
+	if enc := q.Encode(); enc != "" {
+		json += "?" + enc
+	}
+	setPublicCaching(w)
+	h.render(w, r, resultsTmpl, http.StatusOK, resultsView{
+		Filter: f, MemGiB: int(f.MinMemoryBytes >> 30), SKUs: skus, CPUs: cpus,
+		Nodes: nodeChoices, Mem: memChoices, Results: pg.Items, Total: pg.Total,
+		SignupURL: h.cfg.SignupURL, JSONPath: json,
 	})
 }
 
@@ -90,6 +157,9 @@ type resultView struct {
 	Bound    float64
 	Labels   map[string]string
 	JSONPath string
+	CPU      *v1alpha1.CPU // nil when the submitter hid it
+	Charts   []chart
+	Tables   []sizeTable
 }
 
 func (h *handler) resultPage(w http.ResponseWriter, r *http.Request) {
@@ -114,9 +184,14 @@ func (h *handler) resultPage(w http.ResponseWriter, r *http.Request) {
 		Bound:    intraNodeBusBW[res.SKU],
 		JSONPath: "/v1/results/" + res.ID,
 	}
-	if len(sub.Hosts) > 0 && len(sub.Hosts[0].GPUs) > 0 {
-		v.Product = sub.Hosts[0].GPUs[0].Product
+	if len(sub.Hosts) > 0 {
+		if len(sub.Hosts[0].GPUs) > 0 {
+			v.Product = sub.Hosts[0].GPUs[0].Product
+		}
+		v.CPU = sub.Hosts[0].CPU
 	}
+	v.Charts = sizeCharts(sub.Runs, res.Nodes)
+	v.Tables = sizeTables(sub.Runs, res.Nodes)
 	for _, run := range sub.Runs {
 		pk := peakOf(run)
 		v.Runs = append(v.Runs, runView{
@@ -200,4 +275,17 @@ func humanBytes(n int64) string {
 		return fmt.Sprintf("%.0f %ciB", v, "KMGTPE"[exp])
 	}
 	return fmt.Sprintf("%.1f %ciB", v, "KMGTPE"[exp])
+}
+
+// memSize shows installed memory as people quote it. The kernel reports a
+// little less than what is installed, so round to two significant figures.
+func memSize(n int64) string {
+	if n <= 0 {
+		return ""
+	}
+	gib := float64(n) / (1 << 30)
+	if gib >= 1000 {
+		return fmt.Sprintf("%.1f TiB", gib/1024)
+	}
+	return fmt.Sprintf("%.0f GiB", gib)
 }

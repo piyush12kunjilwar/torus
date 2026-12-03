@@ -370,3 +370,25 @@ func TestPublicListCap(t *testing.T) {
 		t.Error("landing page should show the cap and the account call to action")
 	}
 }
+
+func TestListFilters(t *testing.T) {
+	f := newFixture(t)
+	f.submit(t, golden(t), http.StatusCreated)
+	for path, want := range map[string]int{
+		"/v1/results?nodes=1":                      http.StatusOK,
+		"/v1/results?sort=busbw&mem=256&cpu=x":     http.StatusOK,
+		"/v1/results?sort=fastest":                 http.StatusBadRequest,
+		"/v1/results?mem=-1":                       http.StatusBadRequest,
+		"/results?sku=H200-SXM&nodes=1&sort=busbw": http.StatusOK,
+		"/results?nodes=two":                       http.StatusBadRequest,
+	} {
+		if rec := f.do("GET", path, nil); rec.Code != want {
+			t.Errorf("GET %s = %d, want %d", path, rec.Code, want)
+		}
+	}
+	var list struct{ Total int }
+	json.Unmarshal(f.do("GET", "/v1/results?nodes=2", nil).Body.Bytes(), &list)
+	if list.Total != 0 {
+		t.Errorf("nodes=2 matched %d single-node results", list.Total)
+	}
+}
