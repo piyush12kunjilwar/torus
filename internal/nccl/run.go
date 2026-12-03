@@ -31,6 +31,7 @@ type Config struct {
 	BinDir   string // directory holding *_perf binaries, same path on every host
 	GPUs     int    // GPUs per host
 	Hosts    []string
+	RshArgs  string // OpenMPI plm_rsh_args; same ssh settings torus uses
 	MinBytes string
 	MaxBytes string
 	Iters    int
@@ -145,7 +146,7 @@ func Run(ctx context.Context, c Config, op string) (*v1alpha1.NCCLRun, error) {
 	var cmd *exec.Cmd
 	if nodes > 1 {
 		scope = v1alpha1.ScopeFabric
-		cmd = exec.CommandContext(ctx, "mpirun", append(MPIArgs(c.Hosts, c.GPUs, os.Environ(), os.Geteuid() == 0), append([]string{bin}, args...)...)...)
+		cmd = exec.CommandContext(ctx, "mpirun", append(MPIArgs(c.Hosts, c.GPUs, c.RshArgs, os.Environ(), os.Geteuid() == 0), append([]string{bin}, args...)...)...)
 	} else {
 		cmd = exec.CommandContext(ctx, bin, args...)
 	}
@@ -182,7 +183,7 @@ func Run(ctx context.Context, c Config, op string) (*v1alpha1.NCCLRun, error) {
 
 // MPIArgs builds OpenMPI arguments that place one rank per GPU on each host
 // and forward the NCCL and CUDA environment to remote ranks.
-func MPIArgs(hosts []string, gpusPerHost int, environ []string, root bool) []string {
+func MPIArgs(hosts []string, gpusPerHost int, rshArgs string, environ []string, root bool) []string {
 	hostSlots := make([]string, len(hosts))
 	for i, h := range hosts {
 		hostSlots[i] = fmt.Sprintf("%s:%d", h, gpusPerHost)
@@ -192,6 +193,9 @@ func MPIArgs(hosts []string, gpusPerHost int, environ []string, root bool) []str
 		"-H", strings.Join(hostSlots, ","),
 		"--map-by", fmt.Sprintf("ppr:%d:node", gpusPerHost),
 		"--bind-to", "none",
+	}
+	if rshArgs != "" {
+		args = append(args, "--mca", "plm_rsh_args", rshArgs)
 	}
 	if root {
 		args = append(args, "--allow-run-as-root")

@@ -32,7 +32,8 @@ type NCCLOptions struct {
 	Baseline  bool // multi-node only: also run intra-node all_reduce per host
 	Verbose   bool
 	Log       io.Writer
-	RemoteBin string // where to install torus on remote hosts
+	RemoteBin string      // where to install torus on remote hosts
+	SSH       cluster.SSH // how to reach other hosts
 }
 
 // NCCL runs the suite and returns an unsigned submission (without metadata).
@@ -89,13 +90,18 @@ func ncclMulti(ctx context.Context, o NCCLOptions) (*v1alpha1.Submission, error)
 	}
 	inv := make([]remote, len(hosts))
 	err = parallel(hosts, func(i int, h string) error {
-		if err := cluster.Copy(ctx, self, h, o.RemoteBin); err != nil {
+		// Check connectivity with ssh first: it reports host key and
+		// authentication problems clearly, where scp does not.
+		if _, err := o.SSH.Run(ctx, h, "true"); err != nil {
 			return err
 		}
-		if _, err := cluster.Run(ctx, h, "test -x "+shellQuote(filepath.Join(bin, "all_reduce_perf"))); err != nil {
+		if _, err := o.SSH.Run(ctx, h, "test -x "+shellQuote(filepath.Join(bin, "all_reduce_perf"))); err != nil {
 			return fmt.Errorf("%s: nccl-tests not found at %s", h, bin)
 		}
-		out, err := cluster.Run(ctx, h, o.RemoteBin+" inventory"+collectFlags(o.Collect))
+		if err := o.SSH.Copy(ctx, self, h, o.RemoteBin); err != nil {
+			return err
+		}
+		out, err := o.SSH.Run(ctx, h, o.RemoteBin+" inventory"+collectFlags(o.Collect))
 		if err != nil {
 			return err
 		}
@@ -140,7 +146,7 @@ func ncclMulti(ctx context.Context, o NCCLOptions) (*v1alpha1.Submission, error)
 		err := parallel(hosts, func(i int, h string) error {
 			cmd := fmt.Sprintf("%s bench nccl --single-node --dry-run --ops all_reduce --nccl-tests-dir %s --min-bytes %s --max-bytes %s --iters %d%s 2>/dev/null",
 				o.RemoteBin, shellQuote(bin), shellQuote(o.MinBytes), shellQuote(o.MaxBytes), o.Iters, collectFlags(o.Collect))
-			out, err := cluster.Run(ctx, h, cmd)
+			out, err := o.SSH.Run(ctx, h, cmd)
 			if err != nil {
 				return err
 			}
@@ -172,6 +178,9 @@ func ncclMulti(ctx context.Context, o NCCLOptions) (*v1alpha1.Submission, error)
 
 func (o NCCLOptions) config(bin string, gpus int, hosts []string) nccl.Config {
 	c := nccl.Config{BinDir: bin, GPUs: gpus, Hosts: hosts, MinBytes: o.MinBytes, MaxBytes: o.MaxBytes, Iters: o.Iters}
+	if len(hosts) > 1 {
+		c.RshArgs = o.SSH.MPIRshArgs()
+	}
 	if o.Verbose {
 		c.Stdout = o.Log
 	}

@@ -35,19 +35,28 @@ Non-goals for v1: provider adapters, attestation, pricing.
 
 ### Multi-node
 
-A multi-node run is **discovered from an existing allocation, or named
-explicitly. torus never scans the network.** Precedence:
+torus learns **where it is running** and uses the host allocation that
+environment has already made; otherwise the hosts are named explicitly.
+**torus never scans the network.** Precedence:
 
-1. `--hosts a,b` or `--hostfile f` (OpenMPI format)
-2. `--single-node` forces a single-node run
-3. a SLURM allocation (`SLURM_JOB_NODELIST`, expanded with `scontrol`)
-4. an MPI hostfile (`OMPI_MCA_orte_default_hostfile`, or `/etc/mpi/hostfile`
-   as written by the Kubeflow MPI operator)
-5. otherwise this host alone
+1. `--hosts a,b` or `--hostfile f` (OpenMPI format); `--single-node` forces
+   a single-node run
+2. environment detectors, in order. The first match wins and is recorded as
+   `fabric.discovery`.
+3. otherwise this host alone
 
-Forge (and any provider) becomes "auto-discovered" by writing
-`/etc/mpi/hostfile`. Flow: copy torus to each host over the user's own SSH
-config, collect each host's inventory, reject mixed fleets (GPU count, SKU,
+A detector is one small Go type (`cluster.Detector`: `Source()` and
+`Detect(ctx, getenv)`). v1 ships a single generic detector, the MPI hostfile
+(`OMPI_MCA_orte_default_hostfile`, or `/etc/mpi/hostfile` as written by the
+Kubeflow MPI operator). New environments are additive, one detector each:
+Forge instance groups (peer metadata), Kubernetes MPIJob, cloud instance
+metadata. The same mechanism can later label the provider and region a run
+came from.
+
+SSH uses the user's own config and agent, with `--ssh-identity`,
+`--ssh-user` and `--ssh-port` passed identically to ssh, scp and `mpirun`'s
+launcher (`plm_rsh_args`). Host key checking is never weakened. Flow: copy
+torus to each host, collect each host's inventory, reject mixed fleets (GPU count, SKU,
 driver), run an intra-node all_reduce baseline on every host in parallel, then
 run the collectives with `mpirun` at one rank per GPU. The submission carries
 `hosts[]` and a `fabric` digest composed from the host digests. Baselines are

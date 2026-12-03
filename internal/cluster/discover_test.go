@@ -9,9 +9,9 @@ import (
 )
 
 func TestDiscoverPrecedence(t *testing.T) {
-	saved := mpiHostfiles
-	mpiHostfiles = nil
-	t.Cleanup(func() { mpiHostfiles = saved })
+	saved := detectors
+	detectors = []Detector{mpiHostfile{}}
+	t.Cleanup(func() { detectors = saved })
 	dir := t.TempDir()
 	hf := filepath.Join(dir, "hostfile")
 	if err := os.WriteFile(hf, []byte("# workers\nnode-a slots=8\nnode-b slots=8\nnode-a\n"), 0o644); err != nil {
@@ -41,5 +41,30 @@ func TestDiscoverPrecedence(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+type fakeDetector struct {
+	hosts []string
+	err   error
+}
+
+func (fakeDetector) Source() Source { return "fake" }
+func (f fakeDetector) Detect(context.Context, func(string) string) ([]string, bool, error) {
+	return f.hosts, f.hosts != nil, f.err
+}
+
+func TestDetectorOrder(t *testing.T) {
+	saved := detectors
+	t.Cleanup(func() { detectors = saved })
+	detectors = []Detector{fakeDetector{}, fakeDetector{hosts: []string{"a", "b"}}}
+	got, err := Discover(context.Background(), Options{}, func(string) string { return "" })
+	if err != nil || got.Source != "fake" || len(got.Hosts) != 2 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	// Explicit options always beat detectors.
+	got, _ = Discover(context.Background(), Options{Hosts: []string{"x"}}, func(string) string { return "" })
+	if got.Source != SourceFlag {
+		t.Errorf("flags must win, got %+v", got)
 	}
 }

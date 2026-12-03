@@ -10,7 +10,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 )
 
@@ -22,7 +21,6 @@ const (
 	SourceSingle   Source = "single"
 	SourceFlag     Source = "flag"
 	SourceHostfile Source = "hostfile"
-	SourceSlurm    Source = "slurm"
 	SourceMPI      Source = "mpi-hostfile"
 )
 
@@ -43,12 +41,23 @@ type Options struct {
 	SingleNode bool     // --single-node
 }
 
-// mpiHostfiles are well-known hostfile locations written by launchers such as
-// the Kubeflow MPI operator.
-var mpiHostfiles = []string{"/etc/mpi/hostfile"}
+// A Detector recognizes an environment that has already decided which hosts
+// a job spans, such as a launcher-written MPI hostfile. Detectors are how
+// torus learns where it is running; each new environment (an orchestrator,
+// a cloud's instance metadata) is one more Detector.
+type Detector interface {
+	// Source names the environment, recorded in the submission.
+	Source() Source
+	// Detect returns the allocated hosts, or ok=false when this
+	// environment is not present. An error means it is present but broken.
+	Detect(ctx context.Context, getenv func(string) string) (hosts []string, ok bool, err error)
+}
 
-// Discover returns the plan, in order of precedence: explicit flags, then a
-// SLURM allocation, then an MPI hostfile, then the local host alone.
+// detectors run in order; the first match wins.
+var detectors = []Detector{mpiHostfile{paths: []string{"/etc/mpi/hostfile"}}}
+
+// Discover returns the plan, in order of precedence: explicit options, then
+// the first environment detector that matches, then the local host alone.
 func Discover(ctx context.Context, o Options, getenv func(string) string) (Plan, error) {
 	switch {
 	case o.SingleNode:
@@ -59,31 +68,37 @@ func Discover(ctx context.Context, o Options, getenv func(string) string) (Plan,
 		h, err := readHostfile(o.Hostfile)
 		return Plan{Hosts: h, Source: SourceHostfile}, err
 	}
-	if nl := getenv("SLURM_JOB_NODELIST"); nl != "" {
-		h, err := slurmHosts(ctx, nl)
+	for _, d := range detectors {
+		hosts, ok, err := d.Detect(ctx, getenv)
 		if err != nil {
-			return Plan{}, err
+			return Plan{}, fmt.Errorf("discover %s: %w", d.Source(), err)
 		}
-		return Plan{Hosts: h, Source: SourceSlurm}, nil
-	}
-	files := mpiHostfiles
-	if f := getenv("OMPI_MCA_orte_default_hostfile"); f != "" {
-		files = append([]string{f}, files...)
-	}
-	for _, f := range files {
-		if h, err := readHostfile(f); err == nil && len(h) > 0 {
-			return Plan{Hosts: h, Source: SourceMPI}, nil
+		if ok && len(hosts) > 0 {
+			return Plan{Hosts: hosts, Source: d.Source()}, nil
 		}
 	}
 	return Plan{Source: SourceSingle}, nil
 }
 
-func slurmHosts(ctx context.Context, nodelist string) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "scontrol", "show", "hostnames", nodelist).Output()
-	if err != nil {
-		return nil, fmt.Errorf("expand SLURM_JOB_NODELIST %q: %w", nodelist, err)
+// mpiHostfile detects a hostfile written by an MPI launcher, for example the
+// Kubeflow MPI operator, or one named by OMPI_MCA_orte_default_hostfile.
+type mpiHostfile struct{ paths []string }
+
+func (mpiHostfile) Source() Source { return SourceMPI }
+
+func (m mpiHostfile) Detect(_ context.Context, getenv func(string) string) ([]string, bool, error) {
+	paths := m.paths
+	if f := getenv("OMPI_MCA_orte_default_hostfile"); f != "" {
+		paths = append([]string{f}, paths...)
 	}
-	return dedupe(strings.Fields(string(out))), nil
+	for _, p := range paths {
+		if _, err := os.Stat(p); err != nil {
+			continue
+		}
+		h, err := readHostfile(p)
+		return h, err == nil, err
+	}
+	return nil, false, nil
 }
 
 // readHostfile parses OpenMPI-style hostfiles: one host per line, optional

@@ -37,7 +37,7 @@ Usage:
   torus bench [suite] [flags]   run a benchmark suite and submit results
                                 suites: nccl (default)
                                 multi-node: --hosts a,b | --hostfile f, or
-                                discovered from SLURM / an MPI hostfile
+                                discovered from an MPI hostfile
   torus inventory               print the host inventory as JSON
   torus version                 print the version
 
@@ -117,6 +117,9 @@ func benchNCCL(ctx context.Context, args []string) error {
 		hostfile   = fs.String("hostfile", "", "OpenMPI-style hostfile for a multi-node run")
 		singleNode = fs.Bool("single-node", false, "ignore any scheduler allocation and benchmark this host only")
 		baseline   = fs.Bool("baseline", true, "multi-node: also run intra-node all_reduce on each host")
+		sshUser    = fs.String("ssh-user", "", "multi-node: ssh user (default: from ~/.ssh/config)")
+		sshPort    = fs.Int("ssh-port", 0, "multi-node: ssh port (default: from ~/.ssh/config)")
+		sshKey     = fs.String("ssh-identity", "", "multi-node: ssh private key file, used like ssh -i (in addition to ~/.ssh/config and the agent)")
 		verbose    = fs.Bool("v", false, "stream raw nccl-tests output")
 	)
 	if err := fs.Parse(args); err != nil {
@@ -125,6 +128,10 @@ func benchNCCL(ctx context.Context, args []string) error {
 	logw := os.Stderr
 	started := time.Now().UTC()
 
+	sshCfg := cluster.SSH{User: *sshUser, Port: *sshPort, Identity: *sshKey}
+	if err := sshCfg.Validate(); err != nil {
+		return err
+	}
 	plan, err := cluster.Discover(ctx, cluster.Options{
 		Hosts:      splitList(*hosts),
 		Hostfile:   *hostfile,
@@ -150,6 +157,7 @@ func benchNCCL(ctx context.Context, args []string) error {
 		Verbose:   *verbose,
 		Log:       logw,
 		RemoteBin: "/tmp/torus-" + version,
+		SSH:       sshCfg,
 	})
 	if err != nil {
 		return err

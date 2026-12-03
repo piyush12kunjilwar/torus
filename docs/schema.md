@@ -13,7 +13,7 @@ and the JSON Schema is in [`api/openapi.yaml`](../api/openapi.yaml)
   "kind": "NCCLResult",
   "metadata":    { "clientVersion": "0.1.0", "startedAt": "...", "finishedAt": "...", "labels": { "provider": "acme" } },
   "hosts":       [ { "digest": "sha256:...", "components": [...], "gpus": [...], "nics": [...], "cpu": {...}, "memory": {...}, "topology": "..." } ],
-  "fabric":      { "digest": "sha256:...", "nodes": 2, "discovery": "slurm" },   // multi-node only
+  "fabric":      { "digest": "sha256:...", "nodes": 2, "discovery": "hostfile" },   // multi-node only
   "environment": { "kernel": "...", "os": "...", "driver": "580.178.04", "cuda": "13.0", "ncclVersion": "2.27.3", "ncclTestsSource": "pinned", ... },
   "runs":        [ { "op": "all_reduce", "scope": "fabric", "ranks": 16, "nodes": 2, "rows": [...], "peakBusBwGBps": 0, ... } ]
 }
@@ -22,7 +22,7 @@ and the JSON Schema is in [`api/openapi.yaml`](../api/openapi.yaml)
 - **`hosts`** has one entry per machine; a single-node run has exactly one.
 - **`fabric`** is present only when the run spans several hosts. `discovery`
   records how the host list was chosen: `flag` (`--hosts`), `hostfile`
-  (`--hostfile`), `slurm` (`SLURM_JOB_NODELIST`) or `mpi-hostfile`.
+  (`--hostfile`) or `mpi-hostfile`.
 - **`environment`** is the software stack. Every host in a multi-node run
   must have the same driver and NCCL version, or the run fails.
 - **`runs`** holds one entry per nccl-tests invocation. `scope` is `host` for
@@ -107,7 +107,7 @@ deployments cannot be linked. A self-hosted server uses its own secrets.
 
 - serial numbers, GPU UUIDs, MAC addresses and NIC GUIDs (only their
   digests leave the machine)
-- hostnames and IP addresses: `--hosts`, hostfiles and SLURM node lists are
+- hostnames and IP addresses: `--hosts`, and hostfiles are
   used to launch the run and are not written to the submission
 - usernames, file paths, process lists, or any environment variable other
   than `NCCL_*`

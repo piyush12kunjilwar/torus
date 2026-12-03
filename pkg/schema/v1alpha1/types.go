@@ -38,8 +38,8 @@ type Submission struct {
 type Fabric struct {
 	Digest string `json:"digest"`
 	Nodes  int    `json:"nodes"`
-	// Discovery records how the host list was chosen: flag, hostfile,
-	// slurm or mpi-hostfile.
+	// Discovery records how the host list was chosen: flag, hostfile or
+	// mpi-hostfile.
 	Discovery string `json:"discovery"`
 }
 

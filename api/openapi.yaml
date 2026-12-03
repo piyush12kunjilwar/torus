@@ -498,8 +498,11 @@ components:
           minimum: 2
         discovery:
           type: string
-          description: How the host list was chosen.
-          enum: [flag, hostfile, slurm, mpi-hostfile]
+          description: >-
+            How the host list was chosen: `flag`, `hostfile`, or the name of the
+            environment detector that matched (e.g. `mpi-hostfile`). New
+            detectors add values; treat unknown values as opaque.
+          examples: [flag, hostfile, mpi-hostfile]
     Host:
       type: object
       required: [digest, components, gpus]

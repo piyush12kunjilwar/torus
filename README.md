@@ -34,13 +34,15 @@ them or a scheduler has already allocated them:
 ```sh
 torus bench --hosts gpu-a,gpu-b       # over ssh
 torus bench --hostfile hosts.txt      # OpenMPI-style hostfile
-torus bench                           # inside a SLURM allocation: discovered automatically
+torus bench                           # with an MPI hostfile present: discovered automatically
 torus bench --single-node             # ignore any allocation; benchmark this host only
 ```
 
-Discovery order: `--hosts`, `--hostfile`, `SLURM_JOB_NODELIST`, then an MPI
+Discovery order: `--hosts`, `--hostfile`, then an MPI
 hostfile (`OMPI_MCA_orte_default_hostfile` or `/etc/mpi/hostfile`), then this
-host alone. Multi-node runs need passwordless ssh to every host, OpenMPI's
+host alone. Multi-node runs need non-interactive ssh to every host (your `~/.ssh/config`
+and agent are used; override with `--ssh-identity`, `--ssh-user`,
+`--ssh-port`), OpenMPI's
 `mpirun`, MPI-enabled nccl-tests at the same path on every host, and matching
 GPUs and drivers. torus also runs an intra-node all_reduce on each host, so a
 slow fabric can be told apart from a slow host (`--baseline=false` skips it).
