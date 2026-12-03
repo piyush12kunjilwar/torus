@@ -1,0 +1,14 @@
+{{define "title"}}Shared result · torus{{end}}
+
+{{define "head"}}<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">{{end}}
+
+{{define "main"}}
+<article class="result" id="view" data-max="{{.MaxEncoded}}">
+  <p class="notice" role="note"><strong>Not published or verified.</strong> This page is drawn in your browser from the link itself. The result was never sent to or checked by torus, so anyone could have made it. Published results live under <a href="/results">Results</a>.</p>
+  <div id="view-body"><p class="empty" id="view-status">Reading the result from the link…</p></div>
+  <noscript><p class="empty">This page needs JavaScript: it reads the result from the link in your browser, so nothing is sent to the server.</p></noscript>
+</article>
+<script src="/static/view.js" defer></script>
+<script src="/static/charts.js" defer></script>
+{{end}}

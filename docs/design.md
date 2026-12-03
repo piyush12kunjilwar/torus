@@ -28,7 +28,7 @@ Non-goals for v1: provider adapters, attestation, pricing.
 | Command | What it does |
 |---|---|
 | `torus bench` | runs the default suite (NCCL in v1) and submits |
-| `torus bench nccl [flags]` | explicit suite; `--dry-run`, `--output`, `--ops`, `--no-cpu`, `--no-memory`, `--label k=v` |
+| `torus bench nccl [flags]` | explicit suite; `--ui`, `--submit`, `--json`, `--output`, `--ops`, `--no-cpu`, `--no-memory`, `--label k=v` |
 | `torus inventory` | prints the host inventory JSON (nothing leaves the machine) |
 | `torus login` (v1) | optional device-code login; enrolls an ed25519 key |
 | `torus verify <id>` (v1) | re-checks a published result's signature offline |

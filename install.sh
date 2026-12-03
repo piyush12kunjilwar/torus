@@ -1,7 +1,7 @@
 #!/bin/sh
 # torus installer.
 #
-#   curl -fsSL https://torus.hyperbolic.ai/install.sh | sh -s -- bench
+#   curl -fsSL https://torus.hyperbolic.ai/install.sh | sh -s -- bench --ui
 #
 # Downloads a pinned torus release, verifies its SHA-256 checksum (and its
 # Sigstore signature when cosign is installed), installs it to
@@ -13,6 +13,8 @@
 #   TORUS_VERSION   release tag to install (default: latest)
 #   TORUS_BASE_URL  where release assets live (default: GitHub releases)
 #   TORUS_BIN_DIR   install directory (default: ~/.local/bin)
+#   TORUS_SITE      results site torus talks to (default: the site that
+#                   served this script)
 
 set -eu
 
@@ -20,6 +22,7 @@ main() {
 	repo="HyperbolicLabs/torus"
 	version="${TORUS_VERSION:-latest}"
 	bin_dir="${TORUS_BIN_DIR:-$HOME/.local/bin}"
+	site="${TORUS_SITE:-https://torus.hyperbolic.ai}" # torus-server sets its own URL here
 
 	case "$(uname -s)" in
 	Linux) os=linux ;;
@@ -66,7 +69,7 @@ main() {
 	log "installed $("$bin_dir/torus" version)"
 
 	if [ "$#" -gt 0 ]; then
-		exec "$bin_dir/torus" "$@"
+		TORUS_ENDPOINT="${TORUS_ENDPOINT:-$site/v1/submissions}" exec "$bin_dir/torus" "$@"
 	fi
 	case ":$PATH:" in
 	*":$bin_dir:"*) ;;

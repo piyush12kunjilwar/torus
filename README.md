@@ -1,27 +1,35 @@
 # torus
 
 Open GPU benchmarks. One command runs NVIDIA
-[nccl-tests](https://github.com/NVIDIA/nccl-tests) on your GPU host and
-shares the result on a public, per-SKU leaderboard.
+[nccl-tests](https://github.com/NVIDIA/nccl-tests) on your GPU host. Results
+stay on your machine unless you choose to publish them.
 
 ```sh
-curl -fsSL https://torus.hyperbolic.ai/install.sh | sh -s -- bench
+curl -fsSL https://torus.hyperbolic.ai/install.sh | sh -s -- bench --ui
 ```
 
-This runs nccl-tests across all GPUs on the host and prints a link to your
-result. The installer verifies the binary's checksum (and its Sigstore
-signature if `cosign` is installed) and installs to `~/.local/bin` without
-sudo. No account is needed.
+This runs nccl-tests across all GPUs on the host, prints the results, saves
+them under your cache directory, and prints a link that shows them on the
+torus site. The result is encoded in the link's fragment (after `#`), which
+browsers never send to a server: opening it uploads nothing. The installer
+verifies the binary's checksum (and its Sigstore signature if `cosign` is
+installed) and installs to `~/.local/bin` without sudo. No account is needed.
 
-## Dry run and privacy
+## Publishing and privacy
 
-To see exactly what would be sent, without sending anything:
+Nothing is sent anywhere unless you ask:
 
 ```sh
-torus bench --dry-run                  # run the benchmarks, print the payload, submit nothing
-torus bench --dry-run --output p.json  # and save it
-torus inventory                        # just the hardware inventory
+torus bench                   # run, print, save locally
+torus bench --ui              # ... and print a view link (never uploaded)
+torus bench --json            # print the result document to stdout
+torus bench --submit          # publish to the public results
+torus submit RESULT.json      # publish a result you saved earlier
+torus inventory               # just the hardware inventory
 ```
+
+`--no-cpu` and `--no-memory` leave those out of the result, the link and any
+submission; the site shows them as hidden.
 
 Each submission returns a one-time manage token, saved to
 `~/.config/torus/receipts.jsonl`, which lets you delete the result later.

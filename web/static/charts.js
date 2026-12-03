@@ -1,7 +1,9 @@
 // Hover readout for the server-drawn charts: a crosshair at the nearest
 // message size and every collective's value there. Without this script the
 // charts and their data tables still work.
-document.querySelectorAll("[data-chart]").forEach(function (fig) {
+function bindCharts() {
+document.querySelectorAll("[data-chart]:not([data-bound])").forEach(function (fig) {
+  fig.setAttribute("data-bound", "");
   var svg = fig.querySelector("svg");
   var cross = svg.querySelector(".cross");
   var tip = fig.querySelector(".tip");
@@ -41,3 +43,7 @@ document.querySelectorAll("[data-chart]").forEach(function (fig) {
   });
   svg.addEventListener("pointerleave", hide);
 });
+}
+bindCharts();
+// /view draws its charts after decoding the link.
+document.addEventListener("torus:rendered", bindCharts);

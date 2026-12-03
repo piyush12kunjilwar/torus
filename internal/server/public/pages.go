@@ -10,14 +10,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/HyperbolicLabs/torus/internal/share"
 	"github.com/HyperbolicLabs/torus/internal/store"
 	"github.com/HyperbolicLabs/torus/pkg/schema/v1alpha1"
 	"github.com/HyperbolicLabs/torus/web"
 )
 
-const (
-	installCommand = "curl -fsSL https://torus.hyperbolic.ai/install.sh | sh -s -- bench"
-)
+const ()
 
 var funcs = template.FuncMap{
 	"gbps": func(v float64) string {
@@ -36,6 +35,7 @@ var (
 	indexTmpl   = parsePage("index.html")
 	resultTmpl  = parsePage("result.html")
 	resultsTmpl = parsePage("results.html")
+	viewTmpl    = parsePage("view.html")
 	errorTmpl   = parsePage("error.html")
 )
 
@@ -69,7 +69,7 @@ func (h *handler) indexPage(w http.ResponseWriter, r *http.Request) {
 	}
 	setPublicCaching(w)
 	h.render(w, r, indexTmpl, http.StatusOK, indexView{
-		Command: installCommand, SKUs: skus, Selected: sku, Results: pg.Items,
+		Command: "curl -fsSL " + h.site + "/install.sh | sh -s -- bench", SKUs: skus, Selected: sku, Results: pg.Items,
 		Total: pg.Total, SignupURL: h.cfg.SignupURL,
 	})
 }
@@ -288,4 +288,14 @@ func memSize(n int64) string {
 		return fmt.Sprintf("%.1f TiB", gib/1024)
 	}
 	return fmt.Sprintf("%.0f GiB", gib)
+}
+
+// viewPage serves the shell that draws a shared result from the URL
+// fragment in the browser. The fragment never reaches the server, so the
+// response is the same for every link and can be cached.
+func (h *handler) viewPage(w http.ResponseWriter, r *http.Request) {
+	setPublicCaching(w)
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Robots-Tag", "noindex")
+	h.render(w, r, viewTmpl, http.StatusOK, struct{ MaxEncoded int }{share.MaxEncoded})
 }

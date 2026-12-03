@@ -7,6 +7,7 @@
 package public
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -56,6 +58,10 @@ type handler struct {
 	cfg  Config
 	log  *slog.Logger
 	keys keys
+	// site is this deployment's URL as shown in commands; install is
+	// install.sh pointed at it.
+	site    string
+	install []byte
 }
 
 // New returns the public handler.
@@ -75,7 +81,9 @@ func New(st store.Public, cfg Config) http.Handler {
 		cfg:  cfg,
 		log:  cfg.Logger,
 		keys: newKeys(cfg.Pepper),
+		site: siteURL(cfg.BaseURL),
 	}
+	h.install = installFor(h.site)
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/submissions", h.submit)
 	mux.HandleFunc("DELETE /v1/submissions/{id}", h.deleteSubmission)
@@ -86,6 +94,7 @@ func New(st store.Public, cfg Config) http.Handler {
 	mux.HandleFunc("GET /install.sh", h.installScript)
 	mux.HandleFunc("GET /r/{id}", h.resultPage)
 	mux.HandleFunc("GET /results", h.resultsPage)
+	mux.HandleFunc("GET /view", h.viewPage)
 	mux.HandleFunc("GET /{$}", h.indexPage)
 	mux.Handle("GET /static/", staticHandler(web.Static))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
@@ -349,7 +358,28 @@ func (h *handler) listSKUs(w http.ResponseWriter, r *http.Request) {
 func (h *handler) installScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	w.Write(torus.InstallScript)
+	w.Write(h.install)
+}
+
+// defaultSite is the site install.sh and the landing page name when the
+// server has no BaseURL.
+const defaultSite = "https://torus.hyperbolic.ai"
+
+// siteURL is the configured BaseURL, or defaultSite. It never comes from a
+// request: it is written into a shell script that caches may share.
+func siteURL(base string) string {
+	if siteRE.MatchString(base) {
+		return strings.TrimSuffix(base, "/")
+	}
+	return defaultSite
+}
+
+var siteRE = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]+)?/?$`)
+
+// installFor points install.sh at site, so a run started from this
+// deployment's page talks to this deployment.
+func installFor(site string) []byte {
+	return bytes.Replace(torus.InstallScript, []byte(`:-`+defaultSite+`}"`), []byte(`:-`+site+`}"`), 1)
 }
 
 func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {

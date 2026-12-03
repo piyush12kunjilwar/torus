@@ -4,13 +4,24 @@
 <section class="hero">
   {{template "torus"}}
   <h1 class="pitch">Open GPU benchmarks. One command.</h1>
-  <p class="sub">Runs NVIDIA nccl-tests on your GPU host and gives you a result page right away.</p>
+  <p class="sub">NCCL tests on your GPU host. Private by default, public with one flag.</p>
   <div class="cmd">
-    <p class="label">Run on a GPU host</p>
-    <div class="cmd-row">
-      <pre><code id="cmd">{{.Command}}</code></pre>
-      <button type="button" class="copy" data-copy="#cmd" hidden>Copy</button>
+    <input type="radio" name="mode" id="mode-ui" class="mode-input" checked>
+    <input type="radio" name="mode" id="mode-submit" class="mode-input">
+    <div class="modes" role="group" aria-label="What to do with the result">
+      <label for="mode-ui">Private link</label>
+      <label for="mode-submit">Publish</label>
     </div>
+    <div class="cmd-row term" data-mode="ui">
+      <pre><code id="cmd-ui">{{.Command}} <span class="flag">--ui</span></code></pre>
+      <button type="button" class="copy" data-copy="#cmd-ui" hidden>Copy</button>
+    </div>
+    <div class="cmd-row term" data-mode="submit">
+      <pre><code id="cmd-submit">{{.Command}} <span class="flag">--submit</span></code></pre>
+      <button type="button" class="copy" data-copy="#cmd-submit" hidden>Copy</button>
+    </div>
+    <p class="mode-note" data-mode="ui">You get a link to view it here. Nothing gets uploaded.</p>
+    <p class="mode-note" data-mode="submit">Adds your result to the public list.</p>
   </div>
 </section>
 

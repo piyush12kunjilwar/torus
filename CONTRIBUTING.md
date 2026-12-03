@@ -29,7 +29,7 @@ serials, UUIDs and MACs replaced) as a new test case.
 To try a change on a GPU host without publishing anything:
 
 ```sh
-torus bench --dry-run --output payload.json
+torus bench --json > payload.json
 ```
 
 ## Pull requests
@@ -73,7 +73,7 @@ so adding a GPU is a data-only PR:
 2. Fill in the PCI device ID(s), memory size, NVLink generation and link
    count, and per-direction NVLink bandwidth.
 3. Link the vendor datasheet for every number in the PR description.
-4. If you can, attach a `torus bench --dry-run` payload from real hardware
+4. If you can, attach a `torus bench --json` payload from real hardware
    and add it under `testdata/payloads/`.
 
 ## Changing the submission schema

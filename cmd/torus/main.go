@@ -20,6 +20,7 @@ import (
 	"github.com/HyperbolicLabs/torus/internal/cluster"
 	"github.com/HyperbolicLabs/torus/internal/collect"
 	"github.com/HyperbolicLabs/torus/internal/nccl"
+	"github.com/HyperbolicLabs/torus/internal/share"
 	"github.com/HyperbolicLabs/torus/internal/submit"
 	"github.com/HyperbolicLabs/torus/pkg/schema/v1alpha1"
 )
@@ -34,10 +35,16 @@ const defaultEndpoint = "https://torus.hyperbolic.ai/v1/submissions"
 const usage = `torus benchmarks GPU hosts and fabrics and shares the results.
 
 Usage:
-  torus bench [suite] [flags]   run a benchmark suite and submit results
+  torus bench [suite] [flags]   run a benchmark suite; results stay local
+                                unless you pass --submit
+                                --ui      print a link that shows the result
+                                          on the torus site, never uploaded
+                                --submit  publish the result
                                 suites: nccl (default)
                                 multi-node: --hosts a,b | --hostfile f, or
                                 discovered from an MPI hostfile
+  torus submit RESULT.json      publish a result saved by an earlier run
+  torus link RESULT.json        print a view link for a saved result
   torus inventory               print the host inventory as JSON
   torus version                 print the version
 
@@ -61,6 +68,10 @@ func dispatch(ctx context.Context, args []string) error {
 	switch args[0] {
 	case "bench":
 		return benchCmd(ctx, args[1:])
+	case "submit":
+		return submitCmd(ctx, args[1:])
+	case "link":
+		return linkCmd(args[1:])
 	case "inventory":
 		fs := flag.NewFlagSet("inventory", flag.ContinueOnError)
 		noCPU := fs.Bool("no-cpu", false, "omit CPU model")
@@ -102,8 +113,10 @@ func benchCmd(ctx context.Context, args []string) error {
 func benchNCCL(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("bench nccl", flag.ContinueOnError)
 	var (
-		dryRun     = fs.Bool("dry-run", false, "run benchmarks but do not submit; print the payload")
-		output     = fs.String("output", "", "also write the payload to this file")
+		doSubmit   = fs.Bool("submit", false, "publish the result to the public results site")
+		ui         = fs.Bool("ui", false, "print a link that shows the result on the torus site without uploading it")
+		jsonOut    = fs.Bool("json", false, "print the result document to stdout")
+		output     = fs.String("output", "", "write the result document to this file (default: a file under the user cache dir)")
 		endpoint   = fs.String("endpoint", envOr("TORUS_ENDPOINT", defaultEndpoint), "results API endpoint")
 		ops        = fs.String("ops", strings.Join(nccl.Ops, ","), "comma-separated collectives to run")
 		minBytes   = fs.String("min-bytes", "8", "smallest message size")
@@ -171,21 +184,106 @@ func benchNCCL(ctx context.Context, args []string) error {
 		Labels:        parseLabels(*labels),
 	}
 
-	if *output != "" {
-		f, err := os.Create(*output)
+	if *jsonOut {
+		if err := writeJSON(os.Stdout, sub); err != nil {
+			return err
+		}
+	}
+	path := *output
+	if path == "" && !*jsonOut {
+		path = filepath.Join(cache, "torus", "results", started.Format("20060102T150405Z")+".json")
+	}
+	if path != "" {
+		if err := saveJSON(path, sub); err != nil {
+			return err
+		}
+		fmt.Fprintf(logw, "\nresult saved to %s\n", path)
+	}
+	if *ui {
+		v, err := share.FromSubmission(sub)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		if err := writeJSON(f, sub); err != nil {
+		link, err := share.URL(*endpoint, v)
+		if err != nil {
 			return err
 		}
+		fmt.Fprintf(logw, "\nview it (the result is inside the link and is never uploaded):\n%s\n", link)
 	}
-	if *dryRun {
-		fmt.Fprintln(logw, "dry run: not submitting; payload follows")
-		return writeJSON(os.Stdout, sub)
+	if !*doSubmit {
+		if !*jsonOut {
+			fmt.Fprintf(logw, "\nnot published. To publish this result:\n  torus submit %s\n", path)
+		}
+		return nil
 	}
-	resp, err := submit.Post(ctx, *endpoint, os.Getenv("TORUS_TOKEN"), "torus/"+version, sub)
+	return publish(ctx, *endpoint, sub, logw)
+}
+
+// submitCmd publishes a result saved by an earlier run.
+func submitCmd(ctx context.Context, args []string) error {
+	endpoint, sub, err := savedResult("submit", args)
+	if err != nil {
+		return err
+	}
+	return publish(ctx, endpoint, sub, os.Stderr)
+}
+
+// linkCmd prints a view link for a result saved by an earlier run.
+func linkCmd(args []string) error {
+	endpoint, sub, err := savedResult("link", args)
+	if err != nil {
+		return err
+	}
+	v, err := share.FromSubmission(sub)
+	if err != nil {
+		return err
+	}
+	link, err := share.URL(endpoint, v)
+	if err != nil {
+		return err
+	}
+	fmt.Println(link)
+	return nil
+}
+
+// savedResult parses "[--endpoint URL] RESULT.json" and reads the result.
+func savedResult(name string, args []string) (string, *v1alpha1.Submission, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	endpoint := fs.String("endpoint", envOr("TORUS_ENDPOINT", defaultEndpoint), "results API endpoint")
+	if err := fs.Parse(args); err != nil {
+		return "", nil, err
+	}
+	if fs.NArg() != 1 {
+		return "", nil, fmt.Errorf("usage: torus %s [--endpoint URL] RESULT.json", name)
+	}
+	b, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		return "", nil, err
+	}
+	var sub v1alpha1.Submission
+	if err := json.Unmarshal(b, &sub); err != nil {
+		return "", nil, fmt.Errorf("%s: %w", fs.Arg(0), err)
+	}
+	return *endpoint, &sub, nil
+}
+
+func saveJSON(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := writeJSON(f, v); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func publish(ctx context.Context, endpoint string, sub *v1alpha1.Submission, logw io.Writer) error {
+	resp, err := submit.Post(ctx, endpoint, os.Getenv("TORUS_TOKEN"), "torus/"+version, sub)
 	if err != nil {
 		return err
 	}

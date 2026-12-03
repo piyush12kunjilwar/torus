@@ -1,7 +1,7 @@
 # The submission format
 
 `torus bench` produces one JSON document, a **submission**, and posts it to
-`POST /v1/submissions`. Run `torus bench --dry-run` to print it instead of
+`POST /v1/submissions`. Run `torus bench --json` to print it instead of
 sending it. The Go types are in [`pkg/schema/v1alpha1`](../pkg/schema/v1alpha1/types.go)
 and the JSON Schema is in [`api/openapi.yaml`](../api/openapi.yaml)
 (`#/components/schemas/Submission`). The response carries a one-time

@@ -144,7 +144,7 @@ func ncclMulti(ctx context.Context, o NCCLOptions) (*v1alpha1.Submission, error)
 		fmt.Fprintf(o.Log, "baseline all_reduce on each host\n")
 		base := make([]*v1alpha1.NCCLRun, len(hosts))
 		err := parallel(hosts, func(i int, h string) error {
-			cmd := fmt.Sprintf("%s bench nccl --single-node --dry-run --ops all_reduce --nccl-tests-dir %s --min-bytes %s --max-bytes %s --iters %d%s 2>/dev/null",
+			cmd := fmt.Sprintf("%s bench nccl --single-node --json --ops all_reduce --nccl-tests-dir %s --min-bytes %s --max-bytes %s --iters %d%s 2>/dev/null",
 				o.RemoteBin, shellQuote(bin), shellQuote(o.MinBytes), shellQuote(o.MaxBytes), o.Iters, collectFlags(o.Collect))
 			out, err := o.SSH.Run(ctx, h, cmd)
 			if err != nil {
