@@ -1,23 +1,42 @@
+# Builds the torus CLI release assets. Run by .github/workflows/release.yaml
+# on a release tag; see docs/release.md.
+#
+# Asset names are a contract with install.sh: torus_linux_amd64,
+# torus_linux_arm64, checksums.txt and checksums.txt.sigstore.json.
+#
+# goreleaser builds, checksums and signs only. Publishing is the release
+# workflow's job: release-please opens the GitHub release as a draft, the
+# workflow uploads these files plus install.sh with `gh release upload` and
+# then publishes the draft, so `releases/latest` never points at a release
+# without assets.
 version: 2
 project_name: torus
 builds:
-  - main: ./cmd/torus
+  - id: torus
+    main: ./cmd/torus
+    binary: torus
     env: [CGO_ENABLED=0]
     goos: [linux]
     goarch: [amd64, arm64]
     flags: [-trimpath]
     ldflags: ["-s -w -X main.version={{.Version}}"]
-    binary: torus
+    mod_timestamp: "{{ .CommitTimestamp }}"
 archives:
   - formats: [binary]
     name_template: "torus_{{ .Os }}_{{ .Arch }}"
 checksum:
   name_template: checksums.txt
 signs:
+  # Keyless (GitHub OIDC -> Fulcio) Sigstore bundle; install.sh verifies it
+  # against the release workflow's identity on a refs/tags/ ref.
   - cmd: cosign
     signature: "${artifact}.sigstore.json"
     args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
     artifacts: checksum
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot+{{ .ShortCommit }}"
+changelog:
+  # release-please writes CHANGELOG.md and the release notes.
+  disable: true
 release:
-  extra_files:
-    - glob: ./install.sh
+  disable: true

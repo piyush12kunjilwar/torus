@@ -1,0 +1,150 @@
+name: Deploy
+
+# Rolls an already-pushed torus-server image out to one environment by
+# committing its tag to forge-infra, where Argo CD (auto-sync, no Kargo)
+# applies it:
+#
+#   forge-infra/forge/envs/<environment>/torus/kustomization.yaml
+#     images[name=ghcr.io/hyperboliclabs/torus-server].newTag = <tag>
+#
+# Called by image.yaml (main -> staging, sha-<short>) and release.yaml
+# (vX.Y.Z -> prod). Git stays the record of what runs where; a rollback is
+# a revert of the bot commit in forge-infra. See docs/release.md.
+#
+# Writing to forge-infra takes the hb-forge-bot GitHub App, the identity
+# forge-infra already lets push to main (its ruleset's Integration bypass,
+# .github/rulesets/main-protection.json there). Its credentials are the
+# RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY secrets forge and benchmarking_app
+# use. Until they are set on this repo the job logs a notice and does
+# nothing, so builds and releases work without them.
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: staging or prod
+        required: true
+        type: string
+      tag:
+        description: image tag to deploy (sha-<short> or vX.Y.Z)
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: staging or prod
+        required: true
+        type: choice
+        options: [staging, prod]
+      tag:
+        description: image tag to deploy (sha-<short> or vX.Y.Z); must exist in GHCR
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/hyperboliclabs/torus-server
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One writer per environment at a time (job level, so it never collides
+    # with a caller's workflow-level group).
+    concurrency:
+      group: torus-deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: Check inputs and credentials
+        id: pre
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          TAG: ${{ inputs.tag }}
+          HAS_APP: ${{ secrets.RELEASE_APP_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          case "$ENVIRONMENT" in
+            staging) [[ "$TAG" =~ ^sha-[0-9a-f]{7,40}$ || "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ;;
+            prod) [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ;;
+            *) false ;;
+          esac || { echo "::error::refusing to deploy tag '${TAG}' to '${ENVIRONMENT}'"; exit 1; }
+          if [ "$HAS_APP" != true ]; then
+            echo "::notice title=deploy skipped::RELEASE_APP_ID / RELEASE_APP_PRIVATE_KEY are not set on this repo; ${IMAGE}:${TAG} was not rolled out to ${ENVIRONMENT} (docs/release.md, out-of-band setup)"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint hb-forge-bot token for forge-infra
+        if: steps.pre.outputs.run == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: HyperbolicLabs
+          repositories: forge-infra
+
+      - name: Check out forge-infra
+        if: steps.pre.outputs.run == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: HyperbolicLabs/forge-infra
+          ref: main
+          token: ${{ steps.app-token.outputs.token }}
+          path: forge-infra
+
+      - name: Commit the new tag
+        if: steps.pre.outputs.run == 'true'
+        working-directory: forge-infra
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          TAG: ${{ inputs.tag }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          file="forge/envs/${ENVIRONMENT}/torus/kustomization.yaml"
+          sel='.images[] | select(.name == strenv(IMAGE))'
+
+          user_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3 4 5; do
+            current="$(yq "${sel} | .newTag" "$file")"
+            if [ -z "$current" ] || [ "$current" = null ]; then
+              echo "::error::${file} has no images entry for ${IMAGE}"
+              exit 1
+            fi
+            if [ "$current" = "$TAG" ]; then
+              echo "::notice::${ENVIRONMENT} already runs ${TAG}"
+              exit 0
+            fi
+            # Prod only moves forward: re-running an old release must not
+            # roll prod back. Roll back by reverting the bot commit instead.
+            if [ "$ENVIRONMENT" = prod ] && [[ "$current" =~ ^v[0-9] ]] &&
+               [ "$(printf '%s\n%s\n' "$current" "$TAG" | sort -V | tail -n1)" != "$TAG" ]; then
+              echo "::notice::prod runs ${current}, newer than ${TAG}; not moving it back"
+              exit 0
+            fi
+
+            yq -i "(${sel}).newTag = strenv(TAG)" "$file"
+            git add "$file"
+            git commit -q \
+              -m "chore(torus): deploy torus-server ${TAG} to ${ENVIRONMENT}" \
+              -m "From ${GITHUB_REPOSITORY}@${GITHUB_SHA}. Run: ${RUN_URL}"
+            if git push -q origin HEAD:main; then
+              echo "::notice title=deployed::${IMAGE}:${TAG} committed to ${file} (was ${current}); Argo CD rolls it out on its next sync"
+              exit 0
+            fi
+            echo "push attempt ${attempt} lost a race with another commit to main; rebasing"
+            git reset -q --hard origin/main
+            git pull -q --ff-only origin main
+            sleep $((attempt * 3))
+          done
+          echo "::error::could not push to forge-infra main after 5 attempts"
+          exit 1

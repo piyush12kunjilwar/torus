@@ -1,0 +1,209 @@
+name: Release
+
+# Runs on a vX.Y.Z tag: the push of the tag release-please creates (App
+# token), or a dispatch on the tag ref (release-please.yaml's GITHUB_TOKEN
+# fallback, or a human re-run: `gh workflow run release.yaml --ref vX.Y.Z`).
+# Either way github.ref is refs/tags/vX.Y.Z, so the keyless signatures carry
+# the identity install.sh checks:
+#   https://github.com/HyperbolicLabs/torus/.github/workflows/release.yaml@refs/tags/vX.Y.Z
+#
+#   cli      goreleaser builds torus_linux_{amd64,arm64} + checksums.txt,
+#            cosign signs checksums.txt -> checksums.txt.sigstore.json,
+#            build provenance attested; uploaded with install.sh to the
+#            draft release.
+#   image    ghcr.io/hyperboliclabs/torus-server:vX.Y.Z (and X.Y.Z),
+#            linux/amd64 + linux/arm64, cosign-signed, provenance attested.
+#   publish  the draft release goes public only once both are complete, so
+#            releases/latest (what install.sh downloads) never lacks assets.
+#   deploy   vX.Y.Z is committed to forge-infra's prod overlay (deploy.yaml).
+#
+# Recovery: re-run the failed jobs, or dispatch again on the tag. Every
+# step is idempotent (uploads --clobber, pushes re-tag the same build).
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/hyperboliclabs/torus-server
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - id: tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" != tag ] || ! [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::release.yaml must run on a vX.Y.Z tag ref (got ${REF_TYPE} ${REF_NAME}); dispatch it with --ref vX.Y.Z"
+            exit 1
+          fi
+          echo "tag=${REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  cli:
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # upload release assets
+      id-token: write # cosign keyless + provenance
+      attestations: write
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0 # goreleaser reads the tag and its history
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      # Builds, checksums and signs into dist/; publishing is below.
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        with:
+          distribution: goreleaser
+          version: v2.20.3
+          args: release --clean
+
+      # Binary-format archives stay at their build paths in dist/ under
+      # their asset names only in artifacts.json; stage them by name.
+      - name: Stage release assets
+        env:
+          REQUIRE_SIGNATURE: "1"
+        run: .github/scripts/release-assets.sh dist dist/release
+
+      # The same check install.sh makes. A bundle that does not verify must
+      # never be published as if it proved something.
+      - name: Verify the checksums signature
+        working-directory: dist/release
+        run: |
+          set -euo pipefail
+          cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.ya?ml@refs/tags/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/release/torus_linux_amd64
+            dist/release/torus_linux_arm64
+            dist/release/checksums.txt
+
+      - name: Upload assets to the (draft) release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # release-please made the draft; a hand-pushed tag has none yet.
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            dist/release/torus_linux_amd64 dist/release/torus_linux_arm64 \
+            dist/release/checksums.txt dist/release/checksums.txt.sigstore.json \
+            install.sh
+
+  image:
+    needs: [check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=${{ needs.check.outputs.tag }}
+            type=raw,value=${{ needs.check.outputs.version }}
+
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            BINARY=torus-server
+            VERSION=${{ needs.check.outputs.version }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=torus-server
+          # No cache-to: main's image.yaml owns the cache scope.
+
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+
+      - name: Sign image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes --recursive "${IMAGE}@${DIGEST}"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  publish:
+    needs: [check, cli, image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          draft="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+          if [ "$draft" = true ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
+          echo "::notice::${TAG} published"
+
+  deploy-prod:
+    needs: [check, publish]
+    uses: ./.github/workflows/deploy.yaml
+    with:
+      environment: prod
+      tag: ${{ needs.check.outputs.tag }}
+    secrets: inherit

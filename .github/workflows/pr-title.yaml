@@ -1,0 +1,69 @@
+name: PR Title
+
+# Squash merges make the PR title the commit subject, and release-please
+# reads those subjects to pick the next version. Same checks as forge's
+# pr-title.yaml. pull_request_target, so fork PRs get a token; neither job
+# checks out or runs code from the PR.
+
+on:
+  pull_request_target:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  conventional-title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: amannn/action-semantic-pull-request@e32d7e603df1aa1ba07e981f2a23455dee596825 # v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            chore
+            docs
+            refactor
+            test
+            perf
+            ci
+            build
+            revert
+
+  # release-please parses the whole squash message (title + body) with
+  # @conventional-commits/parser and silently drops a commit it cannot
+  # parse, so no Release PR opens. Run the same parser before merge.
+  conventional-body:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '20'
+      - name: Install @conventional-commits/parser
+        working-directory: ${{ runner.temp }}
+        run: npm install --no-save --silent @conventional-commits/parser
+      - name: Parse PR title + body
+        working-directory: ${{ runner.temp }}
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          cat > parse_check.js <<'JS'
+          const {parser} = require('@conventional-commits/parser');
+          const title = process.env.PR_TITLE || '';
+          const body = process.env.PR_BODY || '';
+          try {
+            parser(body ? `${title}\n\n${body}` : title);
+            console.log('PR title + body parse as a conventional commit.');
+          } catch (e) {
+            console.error('::error::PR title/body would be dropped by release-please: ' + e.message);
+            console.error('Usual cause: nested parens in an inline code span, e.g. `f(a.b())`.');
+            console.error('Add spaces, rephrase, or use a fenced code block.');
+            process.exit(1);
+          }
+          JS
+          node parse_check.js

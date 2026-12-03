@@ -1,0 +1,101 @@
+name: Release Please
+
+# Same flow as forge and benchmarking_app:
+#   1. Conventional-commit PRs merge to main (feat/fix bump; chore/docs/ci
+#      do not; pre-1.0 a feat bumps the minor).
+#   2. release-please opens or updates the Release PR (CHANGELOG.md +
+#      .release-please-manifest.json).
+#   3. Merging the Release PR is the promotion to prod: release-please
+#      creates the vX.Y.Z tag and a DRAFT GitHub release, and release.yaml
+#      builds, signs and publishes the assets and the image, then deploys
+#      vX.Y.Z to prod.
+#
+# Token: with the hb-forge-bot App secrets (RELEASE_APP_ID,
+# RELEASE_APP_PRIVATE_KEY) set, release-please acts as the App, so the
+# Release PR gets CI and the tag push starts release.yaml by itself, as in
+# forge. Without them it falls back to GITHUB_TOKEN, whose events start no
+# workflows (GitHub's loop prevention): this workflow then dispatches
+# release.yaml on the new tag itself (workflow_dispatch is the exception to
+# that rule), and the Release PR's checks must be started by closing and
+# reopening it. Either way release.yaml runs on refs/tags/vX.Y.Z, which is
+# the signing identity install.sh verifies.
+
+on:
+  push:
+    branches: [main]
+
+# Serialize releases: a push that lands mid-release waits instead of racing
+# it for the tag.
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # tag + draft release
+      pull-requests: write # Release PR
+      actions: write # dispatch release.yaml (GITHUB_TOKEN fallback only)
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      prs_created: ${{ steps.release.outputs.prs_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: app
+        env:
+          HAS_APP: ${{ secrets.RELEASE_APP_ID != '' && secrets.RELEASE_APP_PRIVATE_KEY != '' }}
+        run: echo "enabled=${HAS_APP}" >> "$GITHUB_OUTPUT"
+
+      - id: app-token
+        if: steps.app.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
+      - id: release
+        uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4
+        with:
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - name: Start release.yaml on the new tag
+        if: steps.release.outputs.release_created == 'true' && steps.app.outputs.enabled != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh workflow run release.yaml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+
+  # release-please treats a commit it cannot parse as no commit at all and
+  # goes green. Fail loudly when a release-bumping commit produced neither a
+  # release nor a Release PR (copied from forge).
+  release-guard:
+    needs: [release-please]
+    if: ${{ always() && needs.release-please.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Detect silent release-please skip
+        env:
+          RELEASE_CREATED: ${{ needs.release-please.outputs.release_created }}
+          PRS_CREATED: ${{ needs.release-please.outputs.prs_created }}
+          HEAD_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE_CREATED" = true ] || [ "$PRS_CREATED" = true ]; then
+            echo "release or Release PR created; ok"
+            exit 0
+          fi
+          subject="$(printf '%s\n' "$HEAD_MSG" | head -n1)"
+          echo "no release and no Release PR; HEAD subject: ${subject}"
+          if printf '%s' "$subject" | grep -qE '^(fix|feat|perf)(\([^)]+\))?!?: |^[a-z]+(\([^)]+\))?!: |^BREAKING[ -]CHANGE'; then
+            echo "::error title=release-please silent skip::a release-bumping commit produced no release and no Release PR; release-please could not parse it. Push a clean conventional commit to re-trigger."
+            exit 1
+          fi
+          echo "HEAD is not release-bumping; ok"

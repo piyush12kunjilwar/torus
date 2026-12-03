@@ -23,8 +23,11 @@ import (
 	"github.com/HyperbolicLabs/torus/internal/store"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("version", version)
 	if err := run(log, os.Args[1:]); err != nil {
 		log.Error("torus-server", "err", err)
 		os.Exit(1)
